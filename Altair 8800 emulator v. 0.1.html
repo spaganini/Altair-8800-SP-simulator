@@ -1,0 +1,1009 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Altair 8800 emulator</title>
+<meta name="description" content="An Altair 8800 emulator with a clickable front panel, red LEDs, toggle switches and a green CRT serial terminal. Load simple Intel 8080 example programs, run or single-step them, and examine or deposit memory. A retro computer simulator.">
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);--bg:#cfd3d6;--fg:#17202a;--card:#eef0f1;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#15191d;--fg:#dfe5e8;--card:#222930;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#15191d;--fg:#dfe5e8;--card:#222930;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 Helvetica,Arial,sans-serif}
+main{display:flex;flex-wrap:wrap;gap:16px;padding:16px;max-width:1300px;margin:auto}
+#machine{flex:1 1 560px;min-width:0}aside{flex:1 1 300px;max-width:100%;background:var(--card);padding:16px;border-radius:6px}
+#crt{position:relative;background:#26282a;padding:18px;border-radius:22px 22px 4px 4px}
+#screen{margin:0;height:380px;overflow:hidden;background:radial-gradient(#0c2414,#030b06);border-radius:24px;padding:14px 18px;color:#6dff8e;text-shadow:0 0 6px #2f9;font:clamp(10px,2.1vw,19px)/1.15 VT323,monospace}
+#kb{position:absolute;inset:18px;width:calc(100% - 36px);opacity:0;resize:none;font-size:16px}
+#crt:focus-within #screen{outline:2px solid #6dff8e}
+#wrap{overflow:hidden}
+#panel{width:880px;background:#1c1f24;color:#fff;border:14px solid #5d7f99;padding:12px 18px;font-size:9px;text-align:center}
+.row{display:flex;align-items:flex-end;justify-content:flex-end;min-height:48px;gap:0}
+.c{width:42px;display:flex;flex-direction:column;align-items:center;gap:3px}
+.c.g{border-left:1px solid #fff8;}
+.led{width:11px;height:11px;border-radius:50%;background:#3a0d0d;border:1px solid #888}
+.sp{flex:1}
+button.sw{width:20px;height:34px;border-radius:10px;border:2px solid #aaa;background:#555;position:relative;cursor:pointer;padding:0}
+button.sw:after{content:"";position:absolute;left:2px;width:12px;height:16px;border-radius:6px;background:linear-gradient(90deg,#888,#fff,#777);top:14px}
+button.sw.up:after{top:0}
+.ctl{width:90px;display:flex;flex-direction:column;align-items:center}
+.ctl button{background:none;border:0;color:#fff;font:9px Helvetica,Arial;cursor:pointer;padding:3px;min-height:22px}
+.ctl i{width:16px;height:24px;border-radius:8px;background:linear-gradient(90deg,#777,#eee,#666)}
+.ctl button:hover{background:#fff2}button:focus-visible{outline:2px solid #fc3}
+#brand{display:flex;justify-content:space-between;border-top:2px solid #fff;margin-top:8px;padding-top:6px;font-size:22px}
+select,.act{font:inherit;padding:7px;width:100%;margin-bottom:8px}
+pre#list{overflow:auto;max-height:300px;font-size:12px;background:#0002;padding:8px}
+label{display:block}
+footer{text-align:center;padding:8px 16px 24px;font-size:12px;line-height:1.7;opacity:.8}
+</style></head><body>
+<main>
+<section id="machine">
+<div id="crt"><pre id="screen" aria-live="polite"></pre><textarea id="kb" aria-label="Terminal keyboard" autocapitalize="characters" spellcheck="false"></textarea></div>
+<div id="wrap"><div id="panel">
+<div class="row" id="r1"></div><div class="row" id="r2"></div><div class="row" id="r3"></div>
+<div class="row" id="r4" style="justify-content:space-between;margin-top:12px"></div>
+<div id="brand"><b>altair 8800 computer</b><span>MITS</span></div>
+</div></div>
+</section>
+<aside>
+<label for="ex"><b>Example programs</b></label>
+<select id="ex"></select>
+<p id="desc"></p><ol id="how"></ol>
+<button class="act" id="load">Load into memory</button>
+<button class="act" id="go">Load and run</button>
+<label><input type="checkbox" id="slow"> Slow motion (watch the LEDs)</label>
+<label for="file"><b>Load your own file</b> (.bin or Intel .hex)</label>
+<input type="file" id="file" class="act">
+<label>Start address (hex) <input id="addr" value="0" size="5"></label>
+<pre id="list"></pre>
+<p>Click the screen to type. A switch up means 1. A15–A8 double as the sense switches. Serial port: status 10h, data 11h (88-2SIO).</p>
+</aside>
+</main>
+<footer><b>MITS Altair 8800 Emulator v. 0.1</b><br>Idea and concept, ESP32 code by Stefano Paganini (C) 2026<br>Part of the Emulator Javascript code built by Claude (C) Anthropic.<br>All trademarks, service marks, and trade names mentioned on this site are the property of their respective owners.</footer>
+<script>
+const $=i=>document.getElementById(i);
+const M=new Uint8Array(65536),r=new Uint8Array(8),prot=new Set(),act=new Float64Array(16);
+let pc=0,sp=0,fS=0,fZ=0,fA=0,fP=0,fC=0,inte=0,on=true,run=false,hlt=false,sw=0,T=0,N=0,rx=[],last=0,io=0;
+function bus(a){T+=3;N++;for(let i=0;i<16;i++)if(a>>i&1)act[i]++}
+const rd=a=>(bus(a),last=M[a]),wr=(a,v)=>{bus(a);if(!prot.has(a>>8))M[a]=v};
+const imm=()=>{const v=rd(pc);pc=pc+1&65535;return v},imm16=()=>imm()|imm()<<8;
+const get=i=>i==6?rd(r[4]<<8|r[5]):r[i],put=(i,v)=>{i==6?wr(r[4]<<8|r[5],v&255):r[i]=v};
+const gp=p=>p<3?r[2*p]<<8|r[2*p+1]:sp;
+const sprp=(p,v)=>{v&=65535;if(p<3){r[2*p]=v>>8;r[2*p+1]=v}else sp=v};
+const push=v=>{sp=sp-1&65535;wr(sp,v>>8);sp=sp-1&65535;wr(sp,v&255)};
+const pop=()=>{const l=rd(sp);sp=sp+1&65535;const h=rd(sp);sp=sp+1&65535;return h<<8|l};
+function szp(v){fS=v>>7;fZ=+!v;let p=v^v>>4;p^=p>>2;p^=p>>1;fP=~p&1;return v}
+function add(a,v,c){const s=a+v+c;fA=+((a&15)+(v&15)+c>15);fC=+(s>255);return szp(s&255)}
+function alu(o,v){const a=r[7];
+ if(o<2)r[7]=add(a,v,o&&fC);
+ else if(o<4||o==7){const x=add(a,v^255,o==3?1-fC:1);fC^=1;if(o!=7)r[7]=x}
+ else{fA=o==4?(a|v)>>3&1:0;fC=0;r[7]=szp(o==4?a&v:o==5?a^v:a|v)}}
+const cond=y=>[!fZ,fZ,!fC,fC,!fP,fP,!fS,fS][y];
+function inp(p){io=1;if(p==0)return rx.length?0:128;if(p==1)return rx.shift()||0;if(p==16)return 2|(rx.length?1:0);if(p==17)return rx.shift()||0;return p==255?sw>>8:255}
+function out(p,v){io=2;if(p==17||p==1)emit(v&127)}
+function step(){
+ const op=imm(),x=op>>6,y=op>>3&7,z=op&7,p=y>>1,q=y&1;T++;
+ if(x==1){if(op==118){hlt=true;run=false}else put(y,get(z))}
+ else if(x==2)alu(y,get(z));
+ else if(!x){
+  if(z==1){if(q){const s=gp(2)+gp(p);fC=+(s>65535);sprp(2,s)}else sprp(p,imm16())}
+  else if(z==2){if(y<4){const a=gp(p);q?r[7]=rd(a):wr(a,r[7])}else{const a=imm16();
+   if(y==4){wr(a,r[5]);wr(a+1&65535,r[4])}else if(y==5){r[5]=rd(a);r[4]=rd(a+1&65535)}else if(y==6)wr(a,r[7]);else r[7]=rd(a)}}
+  else if(z==3)sprp(p,gp(p)+(q?-1:1));
+  else if(z==4||z==5){const v=get(y),n=v+(z==4?1:-1)&255;fA=+(z==4?!(n&15):(n&15)!=15);put(y,szp(n))}
+  else if(z==6)put(y,imm());
+  else if(z==7){let a=r[7];
+   if(y==0){fC=a>>7;r[7]=a<<1|fC}else if(y==1){fC=a&1;r[7]=a>>1|fC<<7}
+   else if(y==2){r[7]=a<<1|fC;fC=a>>7}else if(y==3){r[7]=a>>1|fC<<7;fC=a&1}
+   else if(y==4){let d=0,c=fC;if((a&15)>9||fA)d=6;if(a>153||c){d|=96;c=1}r[7]=add(a,d,0);fC=c}
+   else if(y==5)r[7]=~a;else if(y==6)fC=1;else fC^=1}
+ }else{
+  if(z==0){if(cond(y))pc=pop()}
+  else if(z==1){if(!q){const v=pop();if(p<3)sprp(p,v);else{r[7]=v>>8;fS=v>>7&1;fZ=v>>6&1;fA=v>>4&1;fP=v>>2&1;fC=v&1}}
+   else if(p<2)pc=pop();else if(p==2)pc=gp(2);else sp=gp(2)}
+  else if(z==2){const a=imm16();if(cond(y))pc=a}
+  else if(z==3){if(y<2)pc=imm16();else if(y==2)out(imm(),r[7]);else if(y==3)r[7]=inp(imm());
+   else if(y==4){const v=pop();push(gp(2));sprp(2,v)}else if(y==5){const v=gp(1);sprp(1,gp(2));sprp(2,v)}else inte=y&1}
+  else if(z==4){const a=imm16();if(cond(y)){push(pc);pc=a}}
+  else if(z==5){if(!q)push(p<3?gp(p):r[7]<<8|fS<<7|fZ<<6|fA<<4|fP<<2|2|fC);else{const a=imm16();push(pc);pc=a}}
+  else if(z==6)alu(y,imm());
+  else{push(pc);pc=y*8}
+ }
+}
+// terminal
+let lines=[""],col=0;
+function draw(){$("screen").textContent=lines.join("\n")+"█"}
+function emit(c){let n=lines.length-1;
+ if(c==13)col=0;else if(c==10){lines.push(" ".repeat(col))}else if(c==12){lines=[""];col=0}
+ else if(c==8){if(col)lines[n]=lines[n].slice(0,--col)}
+ else if(c>31){if(col>=64){lines.push("");n++;col=0}lines[n]=lines[n].slice(0,col)+String.fromCharCode(c)+lines[n].slice(col+1);col++}
+ lines=lines.slice(-16);draw()}
+const key=c=>{if(on&&rx.length<256)rx.push(c)};
+$("kb").onkeydown=e=>{const c={Enter:13,Backspace:8,Escape:27}[e.key];if(c){e.preventDefault();key(c)}};
+$("kb").oninput=e=>{for(const ch of e.target.value.toUpperCase())key(ch.charCodeAt(0)&127);e.target.value=""};
+// front panel
+const L={};
+function cell(row,name,id,g){const d=document.createElement("div");d.className="c"+(g?" g":"");d.innerHTML=`<span>${name}</span><span class="led"></span>`;$(row).append(d);L[id||name]=d.lastChild}
+const gap=(row,w)=>{const d=document.createElement("div");d.className="sp";if(w)d.style.cssText=`flex:none;width:${w}px`;$(row).append(d)};
+["INTE","PROT","MEMR","INP","M1","OUT","HLTA","STACK","WO","INT"].forEach(n=>cell("r1",n));gap("r1");
+for(let i=7;i>=0;i--)cell("r1","D"+i,0,i%3==2);
+cell("r2","WAIT");cell("r2","HLDA");gap("r2");
+for(let i=15;i>=0;i--)cell("r2","A"+i,0,i%3==2);
+const S=[];
+for(let i=15;i>=0;i--){const d=document.createElement("div");d.className="c"+(i%3==2?" g":"");d.innerHTML=`<button class="sw" aria-label="Switch A${i}" aria-pressed="false"></button><span>${i}</span>`;
+ S[i]=d.firstChild;S[i].onclick=()=>setSw(sw^1<<i);$("r3").append(d)}
+function setSw(v){sw=v;S.forEach((b,i)=>{b.classList.toggle("up",!!(v>>i&1));b.setAttribute("aria-pressed",!!(v>>i&1))})}
+function ctl(up,dn,fu,fd){const d=document.createElement("div");d.className="ctl";d.innerHTML=`<button>${up}</button><i></i><button>${dn}</button>`;
+ const b=d.querySelectorAll("button");[fu,fd].forEach((f,i)=>b[i].onclick=()=>{if(on||up=="OFF"){f&&f();leds()}});$("r4").append(d)}
+function reset(){pc=0;hlt=false;inte=0;io=0}
+function power(v){on=v;run=false;reset();rx=[];lines=[""];col=0;if(v)for(let i=0;i<65536;i++)M[i]=0;prot.clear();draw()}
+ctl("OFF","ON",()=>power(false),()=>{if(!on)power(true)});
+// ON sits in the lower position, so it must work while powered off
+$("r4").lastChild.querySelectorAll("button")[1].onclick=()=>{if(!on)power(true);leds()};
+ctl("STOP","RUN",()=>run=false,()=>{hlt=false;run=true});
+ctl("SINGLE STEP","SLOW",()=>{if(!run){hlt=false;io=0;step()}},()=>$("slow").checked=!$("slow").checked);
+ctl("EXAMINE","EXAMINE NEXT",()=>{run=false;pc=sw},()=>{run=false;pc=pc+1&65535});
+ctl("DEPOSIT","DEPOSIT NEXT",()=>{run=false;if(!prot.has(pc>>8))M[pc]=sw},()=>{run=false;pc=pc+1&65535;if(!prot.has(pc>>8))M[pc]=sw});
+ctl("RESET","CLR",reset,()=>{rx=[];lines=[""];col=0;draw()});
+ctl("PROTECT","UNPROTECT",()=>prot.add(pc>>8),()=>prot.delete(pc>>8));
+ctl("AUX","AUX");
+const lamp=(n,v)=>{L[n].style.background=`rgb(${58+197*v|0},${13+30*v|0},${13+20*v|0})`;L[n].style.boxShadow=v>.15?`0 0 ${8*v}px #f33`:"none"};
+function leds(){
+ const live=run&&N,d=run?last:M[pc];
+ for(let i=0;i<16;i++)lamp("A"+i,!on?0:live?Math.min(1,act[i]/N*2):pc>>i&1);
+ for(let i=0;i<8;i++)lamp("D"+i,on?d>>i&1:0);
+ const s={INTE:inte,PROT:prot.has(pc>>8),MEMR:!hlt,INP:io==1,M1:!hlt,OUT:io==2,HLTA:hlt,STACK:0,WO:1,INT:0,WAIT:!run,HLDA:0};
+ for(const k in s)lamp(k,on&&s[k]?1:0)}
+function frame(){
+ if(run){act.fill(0);N=0;T=0;io=0;
+  if($("slow").checked)step();else while(run&&T<33000)step();
+  leds()}
+ requestAnimationFrame(frame)}
+// small 8080 assembler for the examples
+function asm(src){
+ const R="BCDEHLMA",P={B:0,D:1,H:2,SP:3,PSW:3},lab={};let code,rows;
+ const fixed={XCHG:235,XTHL:227,CMA:47,CMC:63,RC:216,RNZ:192,RP:240,HLT:118,RET:201,RZ:200,RRC:15,RLC:7},b={XRI:238,ADI:198,SUI:214,ANI:230,CPI:254,IN:219,OUT:211},w={SHLD:34,LHLD:42,JP:242,JMP:195,JNZ:194,JZ:202,JNC:210,JC:218,CALL:205,LDA:58,STA:50},al={SBB:152,ADD:128,SUB:144,ANA:160,XRA:168,ORA:176,CMP:184},pr={INX:3,DCX:11,DAD:9,LDAX:10,STAX:2,PUSH:197,POP:193};
+ const val=s=>/^\d[0-9A-F]*H$/i.test(s)?parseInt(s,16):/^\d+$/.test(s)?+s:s[0]=="'"?s.charCodeAt(1):lab[s]||0;
+ for(let pass=0;pass<2;pass++){code=[];rows=[];
+  for(const line of src.trim().split("\n")){
+   const at=code.length,m=line.trim().match(/^(?:(\w+):)?\s*(\w+)?\s*(.*)$/),[,l,op,rest]=m,a=rest.match(/"[^"]*"|'.'|[^,\s]+/g)||[];
+   if(l)lab[l]=at;
+   const word=v=>code.push(v&255,v>>8&255);
+   if(op=="DB")a.forEach(s=>s[0]=='"'?[...s.slice(1,-1)].forEach(c=>code.push(c.charCodeAt(0))):code.push(val(s)));
+   else if(op in fixed)code.push(fixed[op]);
+   else if(op in b)code.push(b[op],val(a[0]));
+   else if(op in w){code.push(w[op]);word(val(a[0]))}
+   else if(op in al)code.push(al[op]+R.indexOf(a[0]));
+   else if(op in pr)code.push(pr[op]+16*P[a[0]]);
+   else if(op=="LXI"){code.push(1+16*P[a[0]]);word(val(a[1]))}
+   else if(op=="MOV")code.push(64+8*R.indexOf(a[0])+R.indexOf(a[1]));
+   else if(op=="MVI")code.push(6+8*R.indexOf(a[0]),val(a[1]));
+   else if(op=="INR"||op=="DCR")code.push((op=="INR"?4:5)+8*R.indexOf(a[0]));
+   const hex=code.slice(at,at+4).map(v=>v.toString(16).padStart(2,"0")).join(" ");
+   rows.push(at.toString(16).padStart(4,"0")+"  "+hex.padEnd(12)+line.trim())}}
+ return{code,text:rows.join("\n").toUpperCase()}}
+const PUTS=`
+puts: MOV A,M
+ORA A
+RZ
+CALL putc
+INX H
+JMP puts
+putc: PUSH PSW
+txw: IN 10h
+ANI 2
+JZ txw
+POP PSW
+OUT 11h
+RET`;
+const EX=[
+["Add two numbers","Adds the bytes at 0080h and 0081h and stores the sum at 0082h. The classic first front-panel program. It starts with 5 + 7.",
+["Press Load and run. The CPU halts.","Raise only switch 7, then press EXAMINE. D7–D0 show the first number.","Press EXAMINE NEXT twice to read the sum (00001100 = 12).","To try your own numbers, set switches 7–0 and use DEPOSIT at 0080h and DEPOSIT NEXT at 0081h. Then lower all switches, EXAMINE, and RUN."],
+`LDA 80h
+MOV B,A
+LDA 81h
+ADD B
+STA 82h
+HLT`,{128:5,129:7}],
+["Kill the bit","The famous 1975 game by Dean McDaniel. A lit bit rotates across LEDs A15–A8.",
+["Press Load and run.","When the bit reaches a position, flip the switch below it (15–8) up and straight back down.","A hit clears the bit. A miss adds another one."],
+`LXI H,0
+MVI D,80h
+LXI B,14
+beg: LDAX D
+LDAX D
+LDAX D
+LDAX D
+DAD B
+JNC beg
+IN 0FFh
+XRA D
+RRC
+MOV D,A
+JMP beg`],
+["Hello, world","Sends a zero-terminated string to the serial terminal.",
+["Press Load and run.","Read the message on the CRT. The CPU then halts.","Press RESET and RUN to print it again."],
+`LXI SP,400h
+LXI H,msg
+CALL puts
+HLT${PUTS}
+msg: DB "HELLO FROM THE ALTAIR 8800",13,10,0`],
+["Typewriter echo","Waits for a key and sends it back to the screen, adding a line feed after Return.",
+["Press Load and run.","Click the CRT and type.","Press STOP to end."],
+`loop: IN 10h
+ANI 1
+JZ loop
+IN 11h
+OUT 11h
+CPI 13
+JNZ loop
+MVI A,10
+OUT 11h
+JMP loop`],
+["Guess the letter","The computer picks a letter from A to Z. The time you take to press your first key makes the choice.",
+["Press Load and run, then click the CRT.","Type a letter. The reply says whether your guess is too low or too high.","Keep guessing. A new round starts after a win."],
+`LXI SP,400h
+new: LXI H,intro
+CALL puts
+MVI B,'A'
+spin: INR B
+MOV A,B
+CPI 91
+JNZ chk
+MVI B,'A'
+chk: IN 10h
+ANI 1
+JZ spin
+read: IN 11h
+MOV C,A
+CALL putc
+MOV A,C
+CMP B
+JZ win
+LXI H,low
+JC say
+LXI H,high
+say: CALL puts
+key: IN 10h
+ANI 1
+JZ key
+JMP read
+win: LXI H,yes
+CALL puts
+JMP new${PUTS}
+intro: DB 13,10,"GUESS A LETTER A-Z: ",0
+low: DB " TOO LOW. AGAIN: ",0
+high: DB " TOO HIGH. AGAIN: ",0
+yes: DB " CORRECT!",13,10,0`],
+["Altair-style BASIC","A small integer BASIC written in 8080 assembly, with Altair-like start-up questions. It adds REM, FOR…NEXT, GOSUB/RETURN and the functions FRE(0), INT(x) and RND(n). Statements: PRINT, INPUT, LET, IF…THEN, GOTO, END, RUN, LIST, NEW. Operators: + - * / ( ) = < > <= >= <>. Variables A–Z, line numbers 1–255.",
+["Press Load and run, then click the CRT.","Answer MEMORY SIZE? and TERMINAL WIDTH? with Return (the answers are ignored).","A sample program is ready: type LIST, then RUN.","Type a line with a number to add or replace it. Type the number alone to delete it.","One statement per line, up to 62 characters. After THEN write a full statement, such as THEN GOTO 40.","FREE gives the number of empty line slots (0 to 255) and FRE(0) the free bytes (64 per slot). RND(n) is a random whole number from 1 to n. INT(x) returns x. FOR has no STEP, and NEXT closes the innermost FOR. FOR and GOSUB must run from numbered lines.","Esc stops a running program (not during INPUT). ERROR is followed by the line number; 0 means a typed command."],
+`LXI SP,0C000h
+LXI H,q1
+CALL puts
+CALL getln
+LXI H,q2
+CALL puts
+CALL getln
+LXI H,banner
+CALL puts
+CALL freec
+XCHG
+DAD H
+DAD H
+DAD H
+DAD H
+DAD H
+DAD H
+XCHG
+CALL pnum
+LXI H,byt
+CALL puts
+ready: LXI SP,0C000h
+XRA A
+STA 0E80h
+LXI H,okm
+CALL puts
+next: CALL getln
+LXI H,0F00h
+CALL skip
+ORA A
+JZ next
+CALL isdig
+JC stmt
+CALL num
+MOV A,D
+ORA A
+JNZ err
+ORA E
+JZ err
+CALL skip
+PUSH H
+MOV A,E
+CALL slot
+XCHG
+POP H
+copy: MOV A,M
+STAX D
+INX H
+INX D
+ORA A
+JNZ copy
+JMP next
+done: LDA 0E80h
+ORA A
+JZ ready
+step: IN 10h
+ANI 1
+JZ nextl
+IN 11h
+CPI 27
+JZ ready
+nextl: LDA 0E80h
+INR A
+JZ ready
+STA 0E80h
+CALL slot
+MOV A,M
+ORA A
+JZ nextl
+stmt: LXI D,kpr
+CALL kw
+JZ sprint
+LXI D,kin
+CALL kw
+JZ sinput
+LXI D,kif
+CALL kw
+JZ sif
+LXI D,kgo
+CALL kw
+JZ sgoto
+LXI D,krun
+CALL kw
+JZ srun
+LXI D,klist
+CALL kw
+JZ slist
+LXI D,knew
+CALL kw
+JZ snew
+LXI D,kend
+CALL kw
+JZ ready
+LXI D,krem
+CALL kw
+JZ done
+LXI D,kfor
+CALL kw
+JZ sfor
+LXI D,knext
+CALL kw
+JZ snext
+LXI D,kgosub
+CALL kw
+JZ sgosub
+LXI D,kret
+CALL kw
+JZ sret
+LXI D,klet
+CALL kw
+assign: CALL var
+PUSH D
+CALL skip
+CPI '='
+JNZ err
+INX H
+CALL expr
+XTHL
+MOV M,E
+INX H
+MOV M,D
+POP H
+JMP done
+srun: XRA A
+STA 0E80h
+JMP step
+sgoto: CALL expr
+MOV A,E
+CALL slot
+MOV A,M
+ORA A
+JZ err
+MOV A,E
+DCR A
+STA 0E80h
+JMP step
+sprint: CALL skip
+ORA A
+JZ pnl
+CPI '"'
+JNZ pexp
+INX H
+pstr: MOV A,M
+ORA A
+JZ pnl
+INX H
+CPI '"'
+JZ psep
+CALL putc
+JMP pstr
+pexp: CALL expr
+PUSH H
+CALL pnum
+POP H
+psep: CALL skip
+CPI ';'
+JZ psemi
+CPI ','
+JNZ pnl
+MVI A,' '
+CALL putc
+psemi: INX H
+CALL skip
+ORA A
+JZ done
+JMP sprint
+pnl: CALL crlf
+JMP done
+sinput: CALL var
+PUSH D
+MVI A,'?'
+CALL putc
+CALL getln
+LXI H,0F00h
+CALL expr
+POP H
+MOV M,E
+INX H
+MOV M,D
+JMP done
+sif: CALL expr
+PUSH D
+MVI B,0
+rel: CALL skip
+CPI '<'
+MVI C,1
+JZ radd
+CPI '='
+MVI C,2
+JZ radd
+CPI '>'
+MVI C,4
+JNZ rdone
+radd: MOV A,B
+ORA C
+MOV B,A
+INX H
+JMP rel
+rdone: PUSH B
+CALL expr
+POP B
+XTHL
+MOV A,H
+XRI 80h
+MOV H,A
+MOV A,D
+XRI 80h
+MOV D,A
+MOV A,H
+CMP D
+JNZ c1
+MOV A,L
+CMP E
+c1: MVI C,1
+JC have
+MVI C,2
+JZ have
+MVI C,4
+have: MOV A,B
+ANA C
+POP H
+JZ done
+LXI D,kthen
+CALL kw
+JMP stmt
+slist: MVI A,1
+l1: PUSH PSW
+CALL slot
+MOV A,M
+ORA A
+JZ l2
+POP PSW
+PUSH PSW
+PUSH H
+MOV E,A
+MVI D,0
+CALL pnum
+MVI A,' '
+CALL putc
+POP H
+CALL puts
+CALL crlf
+l2: POP PSW
+INR A
+JNZ l1
+JMP ready
+snew: MVI A,1
+w1: CALL slot
+MVI M,0
+INR A
+JNZ w1
+JMP ready
+sfor: CALL var
+PUSH D
+CALL skip
+CPI '='
+JNZ err
+INX H
+CALL expr
+XTHL
+MOV M,E
+INX H
+MOV M,D
+DCX H
+XTHL
+LXI D,kto
+CALL kw
+JNZ err
+CALL expr
+PUSH D
+LDA 0E80h
+MOV C,A
+MVI B,2
+PUSH B
+JMP done
+snext: POP B
+MOV A,B
+CPI 2
+JNZ err
+POP D
+POP H
+PUSH H
+PUSH D
+PUSH B
+PUSH D
+MOV E,M
+INX H
+MOV D,M
+INX D
+MOV M,D
+DCX H
+MOV M,E
+POP H
+MOV A,H
+XRI 80h
+MOV H,A
+MOV A,D
+XRI 80h
+MOV D,A
+MOV A,H
+CMP D
+JNZ n2
+MOV A,L
+CMP E
+n2: JC nexit
+MOV A,C
+STA 0E80h
+JMP step
+nexit: POP B
+POP D
+POP H
+JMP done
+sgosub: CALL expr
+MOV A,E
+CALL slot
+MOV A,M
+ORA A
+JZ err
+LDA 0E80h
+MOV C,A
+MVI B,1
+PUSH B
+MOV A,E
+DCR A
+STA 0E80h
+JMP step
+sret: POP B
+MOV A,B
+CPI 1
+JNZ err
+MOV A,C
+STA 0E80h
+JMP done
+err: LXI H,emsg
+CALL puts
+LDA 0E80h
+MOV E,A
+MVI D,0
+CALL pnum
+CALL crlf
+JMP ready
+slot: PUSH D
+MOV L,A
+MVI H,0
+DAD H
+DAD H
+DAD H
+DAD H
+DAD H
+DAD H
+LXI D,4000h
+DAD D
+POP D
+RET
+skip: MOV A,M
+CPI ' '
+RNZ
+INX H
+JMP skip
+kw: CALL skip
+PUSH H
+kw1: LDAX D
+ORA A
+JZ kwyes
+CMP M
+JNZ kwno
+INX D
+INX H
+JMP kw1
+kwyes: POP D
+RET
+kwno: POP H
+ORA A
+RET
+expr: CALL term
+eloop: CALL skip
+CPI '+'
+JZ eadd
+CPI '-'
+RNZ
+INX H
+PUSH D
+CALL term
+XTHL
+MOV A,L
+SUB E
+MOV E,A
+MOV A,H
+SBB D
+MOV D,A
+POP H
+JMP eloop
+eadd: INX H
+PUSH D
+CALL term
+XTHL
+DAD D
+XCHG
+POP H
+JMP eloop
+term: CALL fact
+tloop: CALL skip
+CPI '*'
+JZ tmul
+CPI '/'
+RNZ
+INX H
+PUSH D
+CALL fact
+XTHL
+CALL div
+POP H
+JMP tloop
+tmul: INX H
+PUSH D
+CALL fact
+XTHL
+CALL mul
+POP H
+JMP tloop
+fact: CALL skip
+CPI '-'
+JZ fneg
+CPI '('
+JZ fpar
+LXI D,kfree
+CALL kw
+JZ free
+LXI D,kfre
+CALL kw
+JZ ffre
+LXI D,kint
+CALL kw
+JZ farg
+LXI D,krnd
+CALL kw
+JZ frnd
+CALL isdig
+JNC num
+CALL var
+XCHG
+MOV C,M
+INX H
+MOV B,M
+XCHG
+MOV D,B
+MOV E,C
+RET
+free: PUSH H
+CALL freec
+POP H
+RET
+freec: LXI B,0
+MVI A,1
+f1: PUSH PSW
+CALL slot
+MOV A,M
+ORA A
+JNZ f2
+INX B
+f2: POP PSW
+INR A
+JNZ f1
+MOV D,B
+MOV E,C
+RET
+farg: CALL expr
+CALL skip
+CPI ')'
+JNZ err
+INX H
+RET
+ffre: CALL farg
+PUSH H
+CALL freec
+XCHG
+DAD H
+DAD H
+DAD H
+DAD H
+DAD H
+DAD H
+XCHG
+POP H
+RET
+frnd: CALL farg
+PUSH H
+MOV A,D
+ORA E
+JZ err
+LHLD 0E82h
+PUSH D
+LXI D,25173
+CALL mul
+LXI H,13849
+DAD D
+SHLD 0E82h
+MOV A,H
+ANI 7Fh
+MOV H,A
+POP D
+r1: MOV A,L
+SUB E
+MOV L,A
+MOV A,H
+SBB D
+MOV H,A
+JNC r1
+DAD D
+INX H
+XCHG
+POP H
+RET
+fneg: INX H
+CALL fact
+JMP negd
+fpar: INX H
+CALL expr
+CALL skip
+CPI ')'
+JNZ err
+INX H
+RET
+var: CALL skip
+SUI 'A'
+JC err
+CPI 26
+JNC err
+ADD A
+MOV E,A
+MVI D,0Eh
+INX H
+RET
+isdig: MOV A,M
+CPI '0'
+RC
+CPI 58
+CMC
+RET
+num: LXI D,0
+n1: CALL isdig
+RC
+SUI '0'
+INX H
+PUSH H
+MOV H,D
+MOV L,E
+DAD H
+DAD H
+DAD D
+DAD H
+MOV E,A
+MVI D,0
+DAD D
+XCHG
+POP H
+JMP n1
+mul: MOV B,H
+MOV C,L
+LXI H,0
+MVI A,16
+m1: DAD H
+XCHG
+DAD H
+XCHG
+JNC m2
+DAD B
+m2: DCR A
+JNZ m1
+XCHG
+RET
+div: MOV A,D
+ORA E
+JZ err
+MOV A,H
+XRA D
+PUSH PSW
+MOV A,H
+ORA A
+JP d1
+CALL negh
+d1: MOV A,D
+ORA A
+JP d2
+CALL negd
+d2: LXI B,0
+d3: MOV A,L
+SUB E
+MOV L,A
+MOV A,H
+SBB D
+MOV H,A
+JC d4
+INX B
+JMP d3
+d4: MOV D,B
+MOV E,C
+POP PSW
+RP
+negd: MOV A,D
+CMA
+MOV D,A
+MOV A,E
+CMA
+MOV E,A
+INX D
+RET
+negh: XCHG
+CALL negd
+XCHG
+RET
+pnum: MOV A,D
+ORA A
+JP p1
+MVI A,'-'
+CALL putc
+CALL negd
+p1: XCHG
+MVI C,0
+LXI D,0D8F0h
+CALL dig
+LXI D,0FC18h
+CALL dig
+LXI D,0FF9Ch
+CALL dig
+LXI D,0FFF6h
+CALL dig
+MOV A,L
+ADI '0'
+JMP putc
+dig: MVI B,47
+g1: INR B
+DAD D
+JC g1
+MOV A,L
+SUB E
+MOV L,A
+MOV A,H
+SBB D
+MOV H,A
+MOV A,B
+CPI '0'
+JNZ g2
+MOV A,C
+ORA A
+RZ
+g2: MVI C,1
+MOV A,B
+JMP putc
+getln: LXI H,0F00h
+MVI B,0
+gl: PUSH H
+LHLD 0E82h
+INX H
+SHLD 0E82h
+POP H
+IN 10h
+ANI 1
+JZ gl
+IN 11h
+CPI 13
+JZ gend
+CPI 8
+JZ gbs
+MOV C,A
+MOV A,B
+CPI 62
+JNC gl
+MOV M,C
+INX H
+INR B
+MOV A,C
+CALL putc
+JMP gl
+gbs: MOV A,B
+ORA A
+JZ gl
+DCR B
+DCX H
+MVI A,8
+CALL putc
+JMP gl
+gend: MVI M,0
+crlf: MVI A,13
+CALL putc
+MVI A,10
+JMP putc${PUTS}
+kpr: DB "PRINT",0
+kin: DB "INPUT",0
+kif: DB "IF",0
+kgo: DB "GOTO",0
+krun: DB "RUN",0
+klist: DB "LIST",0
+knew: DB "NEW",0
+kend: DB "END",0
+klet: DB "LET",0
+kfree: DB "FREE",0
+kfre: DB "FRE(",0
+kint: DB "INT(",0
+krnd: DB "RND(",0
+kfor: DB "FOR",0
+kto: DB "TO",0
+knext: DB "NEXT",0
+kgosub: DB "GOSUB",0
+kret: DB "RETURN",0
+krem: DB "REM",0
+kthen: DB "THEN",0
+banner: DB "ALTAIR-STYLE BASIC",13,10,0
+q1: DB "MEMORY SIZE? ",0
+q2: DB "TERMINAL WIDTH? ",0
+byt: DB " BYTES FREE",13,10,0
+okm: DB "OK",13,10,0
+emsg: DB "ERROR ",0`,
+basic([[10,'PRINT "HOW MANY SQUARES";'],[20,'INPUT N'],[30,'FOR I=1 TO N'],[40,'PRINT I;" SQUARED IS ";I*I'],[50,'NEXT I'],[60,'PRINT "DICE: ";RND(6);" BYTES FREE: ";FRE(0)']])]];
+function basic(p){const d={};for(const[n,t]of p)[...t].forEach((c,i)=>d[16384+n*64+i]=c.charCodeAt(0));return d}
+let cur;
+function pick(i){const[,d,h,src,data]=EX[i];cur={...asm(src),data};$("desc").textContent=d;
+ $("how").innerHTML=h.map(s=>`<li>${s}</li>`).join("");$("list").textContent=cur.text}
+function load(){power(true);M.set(cur.code);for(const k in cur.data)M[k]=cur.data[k];r.fill(0);setSw(0);leds()}
+EX.forEach((e,i)=>$("ex").add(new Option(e[0],i)));
+$("ex").onchange=e=>pick(e.target.value);
+$("load").onclick=load;
+$("go").onclick=()=>{load();run=true;$("kb").focus({preventScroll:true})};
+$("file").onchange=async e=>{const f=e.target.files[0];if(!f)return;const b=new Uint8Array(await f.arrayBuffer()),a=parseInt($("addr").value,16)||0;power(true);let n=0;
+ if(b[0]==58)new TextDecoder().decode(b).split(/\r?\n/).forEach(l=>{if(l[0]==":"&&l.substr(7,2)=="00"){const c=parseInt(l.substr(1,2),16),s=parseInt(l.substr(3,4),16);for(let i=0;i<c;i++,n++)M[s+i&65535]=parseInt(l.substr(9+2*i,2),16)}});
+ else b.forEach((v,i)=>{M[a+i&65535]=v;n++});
+ pc=a;setSw(a);leds();[..."LOADED "+n+" BYTES. PRESS RUN.\r\n"].forEach(c=>emit(c.charCodeAt(0)));e.target.value=""};
+function fit(){const k=Math.min(1,$("machine").clientWidth/880);$("panel").style.zoom=k}
+addEventListener("resize",fit);fit();pick(0);leds();
+lines=["ALTAIR 8800 SERIAL TERMINAL","PICK AN EXAMPLE, THEN LOAD AND RUN.",""];draw();frame();
+</script></body></html>
