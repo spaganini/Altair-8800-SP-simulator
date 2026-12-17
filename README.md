@@ -14,6 +14,7 @@ I'm trying to keep some separate development from the <b>Back to 70s CP/M emulat
 # References:
 <li>Wikipedia (of course): [https://en.wikipedia.org/wiki/Apple_I](https://en.wikipedia.org/wiki/Altair_8800)</li>
 <li>Info on Deramp.com https://deramp.com/altair.html</li>
+<li>Popular Electronics January 1975: the magazine issue that started it all https://archive.org/details/197501PopularElectronics</li>
 
 # Disclaimer:
 All trademarks, service marks, and trade names mentioned on this site are the property of their respective owners. It goes the very same as with any vintage computer project: study, reseaarch, preservation and knowledge are the final goal.
