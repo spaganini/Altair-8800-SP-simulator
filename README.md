@@ -1,4 +1,14 @@
 # Altair-8800-SP-simulator
-An emulator for the MITS Altair 8800 computer running in a single web page, in javascript. Designed with the original front panel layout and a CRT display, allows a pretty complete user experience with both switches and terminal software - as well as BASIC programming.
+An emulator for the MITS Altair 8800 computer running in a single web page, in javascript. 
+Designed with the original front panel layout and a CRT display, allows a pretty complete user experience with both (working) panel switches and terminal software - as well as BASIC programming.
+I'm trying to keep some separate development from the <b>Back to 70s CP/M emulator</b> (https://github.com/spaganini/Back-to-70s-CP-M-Emulator): Altair 8800 emulator is aimed at keeping the original experience up to programming by swtiches.
+<b>Back to the 70s</b> is more suitable for a full CP/M experience along with software.
 
 <img src="https://github.com/spaganini/Altair-8800-SP-simulator/blob/f00d6c73976e6cace2a123de6ed7a9023d1e524a/Altair%208800%20emulator%20v.%200.1.png" />
+
+# References:
+<li>Wikipedia (of course): [https://en.wikipedia.org/wiki/Apple_I](https://en.wikipedia.org/wiki/Altair_8800)</li>
+<li>Info on Deramp.com https://deramp.com/altair.html</li>
+
+# Disclaimer:
+All trademarks, service marks, and trade names mentioned on this site are the property of their respective owners. It goes the very same as with any vintage computer project: study, reseaarch, preservation and knowledge are the final goal.
