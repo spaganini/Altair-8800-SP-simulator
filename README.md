@@ -6,6 +6,11 @@ I'm trying to keep some separate development from the <b>Back to 70s CP/M emulat
 
 <img src="https://github.com/spaganini/Altair-8800-SP-simulator/blob/f00d6c73976e6cace2a123de6ed7a9023d1e524a/Altair%208800%20emulator%20v.%200.1.png" />
 
+# Why Altair?
+<img align="right" width="273" height="364" alt="Popular_Electronics_Cover_Jan_1975" src="https://github.com/user-attachments/assets/f08df85a-b545-46ce-8009-8a2fcf83a39b" />One the very first personal computer - debate is still ongoing - it was featured on the January 1975 cover of Popular Electronics:  MITS Altair 8800 introduction sparkled a whole new world in personal computing.
+
+
+
 # References:
 <li>Wikipedia (of course): [https://en.wikipedia.org/wiki/Apple_I](https://en.wikipedia.org/wiki/Altair_8800)</li>
 <li>Info on Deramp.com https://deramp.com/altair.html</li>
