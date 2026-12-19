@@ -9,6 +9,15 @@ I'm trying to keep some separate development from the <b>Back to 70s CP/M emulat
 # Why Altair?
 <img align="right" width="273" height="364" alt="Popular_Electronics_Cover_Jan_1975" src="https://github.com/user-attachments/assets/f08df85a-b545-46ce-8009-8a2fcf83a39b" />One the very first personal computer - debate is still ongoing - it was featured on the January 1975 cover of Popular Electronics:  MITS Altair 8800 introduction sparkled a whole new world in personal computing.
 
+# Sample code included:
+<li>add two numbers</li>
+<li>Kill the bit: the classic test for all Altair users!</li>
+<li>Hello world: prints on screen... guest what?</li>
+<li>Typewriter echo</li>
+<li>Guess the letter</li>
+
+# Altair-Style BASIC:
+A small integer BASIC written in 8080 assembly is included, with Altair-like start-up questions.
 
 
 # References:
